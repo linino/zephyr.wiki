@@ -155,27 +155,40 @@ not always contain a multiple of 32 bytes.
 
 A header is defined as follows:
 
-    +-----------------+   0x0
+    +-----------------+   0x00
     |                 |
 	|       MAGIC     |              MAGIC = 0xdeadbeef
 	|                 |
-	+--------+-+------+   0x4
+	+--------+-+------+   0x04
 	|        | |      |
 	| PROTO  |R| CODE |              PROTO = 16 bits protocol id
 	|        | |      |              R = reply bit (1 -> reply, 0 -> request)
-	+--------+-+------+   0x8        CODE = 15 bits request/deply code
+	+--------+-+------+   0x08       CODE = 15 bits request/deply code
 	|        |        |
-	|  RSVD  |DATA LEN|              RSVD = reserved 16 bits field
+	| TRANS# |DATA LEN|              RSVD = reserved 16 bits field
 	|        |        |              DATA LEN = number of data bytes
-	+--------+--------+   0xc
+	+--------+--------+   0x0c       TRANS# = transaction number
 	|                 |
-	|  TRANS NUMBER   |              TRANS NUMBER: transaction number
+	|       RSVD      |              RSVD = reserved 32 bits field
 	|                 |
 	+-----------------+   0x10
 	|                 |
-	|       RSVD      |              RSVD: reserved
+	|   PROTO RSVD    |              PROTO RSVD: reserved for specific protocol
 	|                 |
-	+-----------------+    0x1f
+	+-----------------+   0x1f
+
+
+Known protocols at the moment:
+
+* 0x0000 : network management
+* 0x0001 : actual network traffic
+
+Examples of future protocols:
+
+* Socket offloading
+* Generic RPC
+* LininoIO like
+* .....
 
 
 # Zephyr side implementation
