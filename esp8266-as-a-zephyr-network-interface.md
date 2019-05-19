@@ -3,11 +3,11 @@
 There are 3 processors on the primo and primo mini boards: an esp8266 (providing wifi connectivity), a nordic nrf52832 or nrf52840 cortex-m4 (main processor) and an stm32 (debug interface, IR led). Zephyr will run on the nrf52. The goal is providing zephyr with a wireless network interface. Physical communication medium is an spi bus where the esp8266 acts as a master and the nrf52 is a slave. Besides the standard spi wires (clock, miso, mosi, cs), an extra line allows the nrf52 to request attention from the esp8266 (an spi slave cannot initiate a transaction).
 
 # Signals map (primo mini)
-* SPI CS:    NRF52 P0.12 <-> NSS_nRF <-> ESP_GPIO15 <-> ESP8266 MTD0 (pin 13)
-* SPI MOSI:  NRF52 P1.09 <-> MOSI_nRF <-> ESP_GPIO12 <-> ESP8266 MTDI (pin 10)
-* SPI MISO:  NRF52 P0.11 <-> MISO_nRF <-> ESP_GPIO13 <-> ESP8266 MTCK (pin 12)
-* SPI CLK:   NRF52 P1.08 <-> SCK_nRF <-> ESP_GPIO14 <-> ESP8266 MTMS (pin 9)
-* SLAVE READY: NRF52 P0.19 <-> SLAVE_READY <-> ESP_GPIO5 <-> ESP8266 GPIO5 (pin 24)
+* `SPI CS:    NRF52 P0.12 <-> NSS_nRF <-> ESP_GPIO15 <-> ESP8266 MTD0 (pin 13)`
+* `SPI MOSI:  NRF52 P1.09 <-> MOSI_nRF <-> ESP_GPIO12 <-> ESP8266 MTDI (pin 10)`
+* `SPI MISO:  NRF52 P0.11 <-> MISO_nRF <-> ESP_GPIO13 <-> ESP8266 MTCK (pin 12)`
+* `SPI CLK:   NRF52 P1.08 <-> SCK_nRF <-> ESP_GPIO14 <-> ESP8266 MTMS (pin 9)`
+* `SLAVE READY: NRF52 P0.19 <-> SLAVE_READY <-> ESP_GPIO5 <-> ESP8266 GPIO5 (pin 24)`
 
 # Wifi drivers in zephyr
 All existing wifi drivers in zephyr rely on an external device for socket or network context offloading (see https://events.linuxfoundation.org/wp-content/uploads/2017/12/WiFi-and-Secure-Socket-Offload-in-Zephyr-Gil-Pitney-Texas-Instruments.pdf).
@@ -193,3 +193,51 @@ Examples of future protocols:
 
 # Zephyr side implementation
 
+A workhorse thread specifically takes care of spi transactions.
+Such thread is awakened in two cases:
+
+* When a 32 bytes sub-frame must be transmitted.
+* When a slave spi transaction is completed.
+
+
+Tx subframe are enqueued using a zephyr k-fifo
+
+
+    network mgmt requests
+    network packets
+         |
+         |
+         V
+    +---------+
+    |         |
+	|   tx    |
+	|         |
+	|  kfifo  |
+	|         |
+	|         |
+	|         |
+	+---------+           net_recv_data()
+         |                       ^
+	      \                      |
+		   \                     |
+		    |                    |
+		    V                    |
+		 +-------------------------------+
+		 |                               |
+		 |         spi thread            |
+		 |                               |
+		 |                               |
+		 +-------------------------------+
+                     ^
+                     |
+				     |
+	          +-------------+
+              |             |
+              | spis driver |
+              |             |
+			  +-------------+
+
+Two sources of events must be monitored. For this reason, the spi driver
+is used in asynchronous (i.e. non blocking) mode, and polling is performed on
+the tx kfifo and on the `k_poll_signal` used by the spi slave driver to
+notify clients about transactions completion.
