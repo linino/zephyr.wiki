@@ -48,11 +48,15 @@ network interfaces are bound to devices providing an `ethernet` API. For instanc
     }
 
 # Our solution
-We introduce a Kconfig item named `CONFIG_NET_L2_WIFI`, which will be enabled by non offloaded wifi drivers.
-`CONFIG_NET_L2_WIFI` selects `CONFIG_NET_L2_ETHERNET`, thus enabling the building of the l2 ethernet infrastructure.
-The wifi management code shall be patched to expect ethernet like devices when CONFIG_NET_L2_WIFI is defined, and
-we'll add some function pointers for wifi management to `struct ethernet_api`. So for instance, the function taking
-care of wifi connection will become:
+We introduce a Kconfig item named `CONFIG_NET_L2_WIFI`, which will be
+enabled by non offloaded wifi drivers.
+`CONFIG_NET_L2_WIFI` selects `CONFIG_NET_L2_ETHERNET`, thus enabling the
+building of the l2 ethernet infrastructure.
+The wifi management code shall be patched to expect ethernet like devices
+when `CONFIG_NET_L2_WIFI` is defined, and we'll add some function pointers
+for wifi management to `struct ethernet_api`.
+So for instance, the function taking care of wifi connection will become:
+
     #ifndef CONFIG_NET_L2_WIFI
     static int do_wifi_connect(u32_t mgmt_request, struct device *dev,
     			   struct wifi_connect_req_params *params)
@@ -110,6 +114,69 @@ care of wifi connection will become:
         NET_MGMT_REGISTER_REQUEST_HANDLER(NET_REQUEST_WIFI_CONNECT, wifi_connect);
     
 # The SPI protocol
+
+Goals:
+
+* Supporting both network management commands and exchange of regular network
+packets.
+* Full duplex (i.e.: sending and receiving network packets at the same time).
+* Flexibility to allow for new functionalities in the future.
+* Easy to implement both under zephyr and with no o.s.
+* Reasonable performance.
+
+Messages are split into 32 bytes sub-frames (32 is the size of the spi fifo on
+the esp8266). A single spi message is divided into two main sections: a header,
+which is contained in the first 32 bytes sub-frame, and some data:
+
+
+Frame format:
+
+     <------ 32 ----->|<----- 32 ----->|            |<----- 32 ----->|
+     +----------------+----------------+            +----------------+
+     |                |                |            |                |
+	 |    HEADER      |    DATA 0..31  |  ......... | DATA 32*n ...  |
+     |                |                |            |                |
+     +----------------+----------------+            +----------------+
+
+
+Since spi is full-duplex, two 32 bytes subframes can be running on the bus
+in opposite directions at the same time:
+
+                +----------+----------+----------+
+    MISO --->   |   HDR    |   DAT    |   DAT    |
+                +----------+----------+----------+
+                           +----------+----------+---------+
+    MOSI <---              |   HDR    |   DAT    |   DAT   |
+			               +----------+----------+---------+
+
+
+Note that sub-frames are __always__ 32 bytes long, even though a message does
+not always contain a multiple of 32 bytes.
+
+A header is defined as follows:
+
+    +-----------------+   0x0
+    |                 |
+	|       MAGIC     |              MAGIC = 0xdeadbeef
+	|                 |
+	+--------+-+------+   0x4
+	|        | |      |
+	| PROTO  |R| CODE |              PROTO = 16 bits protocol id
+	|        | |      |              R = reply bit (1 -> reply, 0 -> request)
+	+--------+-+------+   0x8        CODE = 15 bits request/deply code
+	|        |        |
+	|  RSVD  |DATA LEN|              RSVD = reserved 16 bits field
+	|        |        |              DATA LEN = number of data bytes
+	+--------+--------+   0xc
+	|                 |
+	|  TRANS NUMBER   |              TRANS NUMBER: transaction number
+	|                 |
+	+-----------------+   0x10
+	|                 |
+	|       RSVD      |              RSVD: reserved
+	|                 |
+	+-----------------+    0x1f
+
 
 # Zephyr side implementation
 
