@@ -147,7 +147,7 @@ in opposite directions at the same time:
                 +----------+----------+----------+
                            +----------+----------+---------+
     MOSI <---              |   HDR    |   DAT    |   DAT   |
-		                   +----------+----------+---------+
+                           +----------+----------+---------+
 
 
 Note that sub-frames are __always__ 32 bytes long, even though a message does
@@ -157,25 +157,25 @@ A header is defined as follows:
 
     +-----------------+   0x00
     |                 |
-	|       MAGIC     |              MAGIC = 0xdeadbeef
-	|                 |
-	+--------+-+------+   0x04
-	|        | |      |
-	| PROTO  |R| CODE |              PROTO = 16 bits protocol id
-	|        | |      |              R = reply bit (1->reply, 0->request)
-	+--------+-+------+   0x08       CODE = 15 bits request/deply code
-	|        |        |
-	| TRANS# |DATA LEN|              RSVD = reserved 16 bits field
-	|        |        |              DATA LEN = number of data bytes
-	+--------+--------+   0x0c       TRANS# = transaction number
-	|                 |
-	|       RSVD      |              RSVD = reserved 32 bits field
-	|                 |
-	+-----------------+   0x10
-	|                 |
-	|   PROTO RSVD    |              PROTO RSVD: reserved for specific
-	|                 |              protocols
-	+-----------------+   0x1f
+    |       MAGIC     |              MAGIC = 0xdeadbeef
+    |                 |
+    +--------+-+------+   0x04
+    |        | |      |
+    | PROTO  |R| CODE |              PROTO = 16 bits protocol id
+    |        | |      |              R = reply bit (1->reply, 0->request)
+    +--------+-+------+   0x08       CODE = 15 bits request/deply code
+    |        |        |
+    | TRANS# |DATA LEN|              RSVD = reserved 16 bits field
+    |        |        |              DATA LEN = number of data bytes
+    +--------+--------+   0x0c       TRANS# = transaction number
+    |                 |
+    |       RSVD      |              RSVD = reserved 32 bits field
+    |                 |
+    +-----------------+   0x10
+    |                 |
+    |   PROTO RSVD    |              PROTO RSVD: reserved for specific
+    |                 |              protocols
+    +-----------------+   0x1f
 
 
 Known protocols at the moment:
@@ -210,32 +210,32 @@ Tx subframe are enqueued using a zephyr k-fifo
          V
     +---------+
     |         |
-	|   tx    |
-	|         |
-	|  kfifo  |
-	|         |
-	|         |
-	|         |
-	+---------+           net_recv_data()
+    |   tx    |
+    |         |
+    |  kfifo  |
+    |         |
+    |         |
+    |         |
+    +---------+           net_recv_data()
          |                       ^
-	      \                      |
-	       \                     |
-	        |                    |
-		    V                    |
-	+-------------------------------+
-	|                               |
-	|         spi thread            |
-	|                               |
-	|                               |
-	+-------------------------------+
+          \                      |
+           \                     |
+            |                    |
+            V                    |
+    +-------------------------------+
+    |                               |
+    |         spi thread            |
+    |                               |
+    |                               |
+    +-------------------------------+
                      ^
                      |
-		             |
-	          +-------------+
+                     |
+              +-------------+
               |             |
               | spis driver |
               |             |
-	          +-------------+
+              +-------------+
 
 Two sources of events must be monitored. For this reason, the spi driver
 is used in asynchronous (i.e. non blocking) mode, and polling is performed on
