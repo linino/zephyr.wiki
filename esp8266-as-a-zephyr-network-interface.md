@@ -202,24 +202,24 @@ A modular implementation was preferred. Architecture goes as follows:
     +---------------+    +-------------------+
     |               |    |                   |
     | spi-ipc-ether |    | spi-ipc-wifi-mgmt |        more protocols
-	|               |    |                   |
-	+---------------+    +-------------------+
+    |               |    |                   |
+    +---------------+    +-------------------+
            ^  |                   ^  |               .........
-	rx_cb()|  | open(),    rx_cb()|  | open()
-	       |  V submit_buf()      |  V submit_buf()
-	+----------------------------------------------------------+
-	|                                                          |
-	|                 spi ipc device driver                    |
-	|                                                          |
-	+----------------------------------------------------------+
-	                            |
-	                            |
-								V
-	                   +----------------+
-					   |                |
-					   |   spis driver  |
-					   |                |
-					   +----------------+
+    rx_cb()|  | open(),    rx_cb()|  | open()
+           |  V submit_buf()      |  V submit_buf()
+    +----------------------------------------------------------+
+    |                                                          |
+    |                 spi ipc device driver                    |
+    |                                                          |
+    +----------------------------------------------------------+
+                                |
+                                |
+                                V
+                       +----------------+
+                       |                |
+                       |   spis driver  |
+                       |                |
+                       +----------------+
 
 A virtual spi-ipc device can be used by specific protocol modules
 (such as spi-ipc-ether) and provides the following api:
