@@ -155,33 +155,37 @@ not always contain a multiple of 32 bytes.
 
 A header is defined as follows:
 
-    +-----------------+   0x00
-    |                 |
-    |       MAGIC     |              MAGIC = 0xdeadbeef
-    |                 |
-    +--------+-+------+   0x04
-    |        | |      |
-    | PROTO  |R| CODE |              PROTO = 16 bits protocol id
-    |        | |      |              R = reply bit (1->reply, 0->request)
-    +--------+-+------+   0x08       CODE = 15 bits request/deply code
-    |        |        |
-    | TRANS# |DATA LEN|              RSVD = reserved 16 bits field
-    |        |        |              DATA LEN = number of data bytes
-    +--------+--------+   0x0c       TRANS# = transaction number
-    |                 |
-    |       RSVD      |              RSVD = reserved 32 bits field
-    |                 |
-    +-----------------+   0x10
-    |                 |
-    |   PROTO RSVD    |              PROTO RSVD: reserved for specific
-    |                 |              protocols
-    +-----------------+   0x1f
+       3    2   1   0     
+     +----+---+---+---+   0x00
+     |                |
+     |      MAGIC     |              MAGIC = 0xdeadbeef
+     |                |
+     +-------+-+------+   0x04
+     |       | |      |
+     |PROTO  |R| CODE |              PROTO = 16 bits protocol id
+     |       | |      |              R = request bit (1->request,0->reply/notif)
+     +-------+-+------+   0x08       CODE = 15 bits request/reply code
+     |       |        |
+     |TRANS# |DATA LEN|              RSVD = reserved 16 bits field
+     |       |        |              DATA LEN = number of data bytes
+     +-------+--------+   0x0c       TRANS# = transaction number
+     |                |
+     |      ERROR     |              ERROR STATUS (0 no error)
+     |                |
+     +----------------+   0x10
+     |                |
+     |     RSVD       |              RSVD: reserved
+     |                |
+     +----------------+   0x1f
 
+
+PROTOCOL ENDIANNESS is LITTLE.
 
 Known protocols at the moment:
 
-* 0x0000 : network management
-* 0x0001 : actual network traffic
+* 0x0001 : spi-ipc low level management (probing, alive packet, ....)
+* 0x0002 : wifi management (network scan, connect, disconnect, ...)
+* 0x0003 : network interface (ethernet like).
 
 Examples of future protocols:
 
@@ -193,6 +197,78 @@ Examples of future protocols:
 
 # Zephyr side implementation
 
+A modular implementation was preferred. Architecture goes as follows:
+
+    +---------------+    +-------------------+
+    |               |    |                   |
+    | spi-ipc-ether |    | spi-ipc-wifi-mgmt |        more protocols
+	|               |    |                   |
+	+---------------+    +-------------------+
+           ^  |                   ^  |               .........
+	rx_cb()|  | open(),    rx_cb()|  | open()
+	       |  V submit_buf()      |  V submit_buf()
+	+----------------------------------------------------------+
+	|                                                          |
+	|                 spi ipc device driver                    |
+	|                                                          |
+	+----------------------------------------------------------+
+	                            |
+	                            |
+								V
+	                   +----------------+
+					   |                |
+					   |   spis driver  |
+					   |                |
+					   +----------------+
+
+A virtual spi-ipc device can be used by specific protocol modules
+(such as spi-ipc-ether) and provides the following api:
+
+
+    /* Driver API */
+	struct spi_ipc_driver_api {
+		/*
+         * Does initialization for a given protocol.
+		 */
+		 int (*open)(struct device *, const struct spi_ipc_proto *,
+                     void *proto_data);
+	    /*
+	     * Sends a message, blocks until relevant reply has been received, if
+	     * applicable
+	     */
+	     int (*submit_buf)(struct device *dev, struct net_buf *request,
+			               struct net_buf **reply);
+    };
+
+The `open()` method registers a new protocol described by a
+`struct spi_ipc_proto`:
+
+    /*
+     * High level protocol descriptor
+     */
+    struct spi_ipc_proto {
+	    const char *name;
+    #define HAVE_SPLIT_TRANSACTIONS	
+	    int flags;
+	    uint16_t proto_id;
+	    /* Rx notifications callback (unsolicited messaeges) */
+	    void (*rx_cb)(const struct spi_ipc_proto *, struct net_buf *in,
+		              void *proto_data);
+	    /* Pointer to protocol private data */
+	    void *priv;
+    };
+
+where `proto_id` is the protocol identifier (`PROTO` field in the spi ipc
+header), `rx_cb()` is a pointer to a callback invoked on data reception
+and `priv` is a protocol specific pointer which passed to `rx_cb()` as
+last parameter.
+
+There can be multiple instances of `spi_ipc` virtual devices, each using
+a different spi slave driver, but each protocol can be instantiated just
+once per spi_ipc device.
+
+## Low level implementation
+
 A workhorse thread specifically takes care of spi transactions.
 Such thread is awakened in two cases:
 
@@ -203,41 +279,199 @@ Such thread is awakened in two cases:
 Tx subframe are enqueued using a zephyr k-fifo
 
 
-    network mgmt requests
-    network packets
-         |
-         |
-         V
-    +---------+
-    |         |
-    |   tx    |
-    |         |
-    |  kfifo  |
-    |         |
-    |         |
-    |         |
-    +---------+           net_recv_data()
-         |                       ^
-          \                      |
-           \                     |
-            |                    |
-            V                    |
-    +-------------------------------+
-    |                               |
-    |         spi thread            |
-    |                               |
-    |                               |
-    +-------------------------------+
-                     ^
-                     |
-                     |
-              +-------------+
-              |             |
-              | spis driver |
-              |             |
-              +-------------+
+
+                           SPI IPC user
+
+             |                    rx_cb
+             |                       ^
+    =========|=======================|========================================
+             V                       |
+         submit_buf()                |
+             |                       |
+             V                       |
+         +---------+                 |
+         |         |                 |          SPI IPC device driver
+         |   tx    |                 |
+         |         |                 |
+         |  kfifo  |                 |
+         |         |                 |
+         |         |                 |
+         |         |                 |
+         +---------+                 |
+              |                      |
+               \                     |
+                \                    |
+                 |                   |
+                 V                   |
+         +-------------------------------+
+         |                               |
+         |         spi thread            |
+         |                               |
+         |                               |
+         +-------------------------------+
+                          ^
+                          |
+                          |
+                   +-------------+
+                   |             |
+                   | spis driver |
+                   |             |
+                   +-------------+
 
 Two sources of events must be monitored. For this reason, the spi driver
 is used in asynchronous (i.e. non blocking) mode, and polling is performed on
 the tx kfifo and on the `k_poll_signal` used by the spi slave driver to
-notify clients about transactions completion.
+notify clients about transactions completion. We have one kfifo
+for each spi ipc protocol, and just one spi slave polling signal per spi slave
+driver. The spi thread is instantiated just once.
+
+# Existing SPI protocols
+
+## Network interface (ethernet)
+
+The following frames are known:
+
+### MAC_ADDR : read interface mac address.
+
+Request message contains no data. Reply contains MAC address, which is 6
+bytes long. Request:
+
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |1| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-------+--------+   0x0c       TRANS# = transaction number
+      |                |
+      |       0        |
+      |                |
+      +----------------+   0x10
+      |                |
+      |  PROTO RSVD    |              PROTO RSVD: reserved for specific
+      |                |              protocols
+      +----+---+---+---+   0x20
+
+
+Reply:
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |0| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    6   |
+      |       |        |
+      +-------+--------+   0x0c       TRANS# = transaction number
+      |                |
+      |     ERROR      |              ERROR = error status 
+      |                |
+      +----------------+   0x10
+      |                |
+      |      RSVD      |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+      |    |   |   |   |
+      | M3 |M2 | M1| M0|              M0 : lsb of mac
+      |    |   |   |   |              M5 : MSB of mac
+      +----+---+---+---+   0x24
+      |        |   |   |
+      |  RSVD  | M5| M4|
+      |        |   |   |
+      +--------+---+---+   0x28
+      |                |
+      |                |
+      |     RSVD       |
+      |                |
+      |                |
+      +----------------+   0x3f
+
+
+### NET_PACKET: transport an ethernet network packet.
+
+There's no request for this message, packets are unsolicited.
+
+
+             3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |0| 0x002|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   len  |              len = network packet length in bytes
+      |       |        |
+      +-------+--------+   0x0c       TRANS# = transaction number
+      |                |
+      |       0        |
+      |                |
+      +----------------+   0x10
+      |                |
+      |     RSVD       |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+      |    |   |   |   |
+      | B3 | B2| B1| B0|              Bn: nth byte of data packet
+      |    |   |   |   |              M5 : MSB of mac
+      +----+---+---+---+   0x24
+      |        |   |   |
+      |  ..... | B5| B4|
+      |        |   |   |
+      +--------+---+---+   0x28
+      |                |              n = len / 32 + (len % 32 ? 1 : 0)
+      |                |              32 bytes data sub frames, with padding
+      |    [PADDING]   |              if needed (i.e. if packet length is not
+      |                |              an integer multiple of 32)
+      |                |
+      +----------------+   (0x20 + 0x20 * n) - 1
+
+### START/STOP: start/stop interface
+
+Both requests and replies have no data.
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |R|  CMD |              CMD = 3 -> start
+      |       | |      |              CMD = 4 -> stop
+      +-------+-+------+   0x08       R = 1 for request, 0 for reply
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-------+--------+   0x0c       TRANS# = transaction number
+      |                |
+      |      ERROR     |              ERROR = error status (replies only)
+      |                |
+      +----------------+   0x10
+      |                |
+      |      RSVD      |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+
+## Wifi management.
+
+### SCAN_NETWORK: scan for available networks
+
+TO BE CONTINUED
