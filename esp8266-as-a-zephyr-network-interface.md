@@ -325,11 +325,80 @@ notify clients about transactions completion. We have one kfifo
 for each spi ipc protocol, and just one spi slave polling signal per spi slave
 driver. The spi thread is instantiated just once.
 
+# Peripheral drivers
+
+# Device tree bindings
+
+An "spi-ipc" compatible node lives under an spi bus as a device and contains
+a node for each virtual device. For instance:
+
+    &spi0 {
+	        status = "ok";
+	        csn-pin = <12>;
+	        mosi-pin = <41>;
+	        miso-pin = <11>;
+	        sck-pin = <40>;
+
+	        spi_ipc0: esp8266-primo@0 {
+                    status = "ok";
+                    compatible = "spi-ipc";
+                    spi-max-frequency = <2000000>;
+		            reg = <0>;
+                    poll-request-gpios = <&gpio0 5 0>;
+		            label = "ESP8266-PRIMO";
+
+		            spi-ipc-wifi {
+			                compatible = "spi-ipc-wifi";
+	                };
+			};		
+    };
+
+
 # Existing SPI protocols
+
+## spi-ipc management
+
+The following frames are defined at the moment:
+
+### ALIVE : send an alive notification to the other end
+
+This frame must be sent both by the master and by the slave every configurable
+period of time.
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0001 |0| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-------+--------+   0x0c       TRANS# = transaction number
+      |                |
+      |       0        |
+      |                |
+      +----------------+   0x10
+      |                |
+      |     VERSION    |              Version of spi-ipc-protocol
+      |                |
+      +----------------+   0x14
+	  |                |
+	  |     FLAGS      |              Implementation flags (1 -> support
+	  |                |               split transactions, so TRANS# is	  
+	  +----------------+   0x18        valid
+	  |                |
+	  |     RSVD       |
+	  |                |
+	  +----------------+   0x1f
 
 ## Network interface (ethernet)
 
-The following frames are known:
+The following frames are defined at the moment:
 
 ### MAC_ADDR : read interface mac address.
 
@@ -475,3 +544,5 @@ Both requests and replies have no data.
 ### SCAN_NETWORK: scan for available networks
 
 TO BE CONTINUED
+
+
