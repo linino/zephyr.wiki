@@ -562,7 +562,7 @@ Request/reply:
       |                |
       +-------+-+------+   0x04
       |       | |      |
-      |0x0002 |R| 0x003|              R: q for request, 0 for reply
+      |0x0002 |R| 0x003|              R: 1 for request, 0 for reply
       |       | |      |
       +-------+-+------+   0x08
       |       |        |
