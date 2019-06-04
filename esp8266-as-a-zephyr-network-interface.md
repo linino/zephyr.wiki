@@ -153,6 +153,14 @@ in opposite directions at the same time:
 Note that sub-frames are __always__ 32 bytes long, even though a message does
 not always contain a multiple of 32 bytes.
 
+Frames are divided into requests and replies (see R bit in header description
+below).
+A reply can have zero, one or multiple replies (for example one could ask for
+a periodic update of some measurement and receive periodic replies without
+issuing more requests, thus saving bandwidth). A request and its replies are
+all part of the same transaction, which is identified by a 16 bits number
+(see TRANS# field below)
+
 A header is defined as follows:
 
        3    2   1   0     
@@ -168,11 +176,11 @@ A header is defined as follows:
      |       |        |
      |TRANS# |DATA LEN|              RSVD = reserved 16 bits field
      |       |        |              DATA LEN = number of data bytes
-     +-------+--------+   0x0c       TRANS# = transaction number
-     |                |
-     |      ERROR     |              ERROR STATUS (0 no error)
-     |                |
-     +----------------+   0x10
+     +-----+-+--------+   0x0c       TRANS# = transaction number
+     |     | |        |
+     |RSVD |L|  ERROR |              ERROR = ERROR STATUS (16bits, 0 no error)
+     |     | |        |		     L = Last reply in transaction.
+     +-----+-+--------+   0x10
      |                |
      |     RSVD       |              RSVD: reserved
      |                |
@@ -194,6 +202,383 @@ Examples of future protocols:
 * LininoIO like
 * .....
 
+
+
+# Existing SPI protocols
+
+## spi-ipc management
+
+The following frames are defined at the moment:
+
+### ALIVE : send an alive notification to the other end
+
+This frame must be sent both by the master and by the slave every configurable
+period of time.
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0001 |0| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |     |0|    0   |
+      |     | |        |
+      +-----+-+--------+   0x10
+      |                |
+      |     VERSION    |              Version of spi-ipc-protocol
+      |                |
+      +----------------+   0x14
+      |                |
+      |                |
+      |                |
+      |     RSVD       |
+      |                |
+      |                |
+      +----------------+   0x1f
+
+## Network interface (ethernet)
+
+The following frames are defined at the moment:
+
+### MAC_ADDR : read interface mac address.
+
+Request message contains no data. Reply contains MAC address, which is 6
+bytes long. Request:
+
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |1| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |RSVD |0|    0   |
+      |     | |        |
+      +-----+-+--------+   0x10
+      |                |
+      |  PROTO RSVD    |              PROTO RSVD: reserved for specific
+      |                |              protocols
+      +----+---+---+---+   0x20
+
+
+Reply:
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |0| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    6   |
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |     |L| ERROR  |              ERROR = error status 
+      |     | |        |              L = Last reply in transaction
+      +-----+-+--------+   0x10       Should be 0 on first reply.
+      |                |
+      |      RSVD      |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+      |    |   |   |   |
+      | M3 |M2 | M1| M0|              M0 : lsb of mac
+      |    |   |   |   |              M5 : MSB of mac
+      +----+---+---+---+   0x24
+      |        |   |   |
+      |  RSVD  | M5| M4|
+      |        |   |   |
+      +--------+---+---+   0x28
+      |                |
+      |                |
+      |     RSVD       |
+      |                |
+      |                |
+      +----------------+   0x3f
+
+
+### NET_PACKET: transport an ethernet network packet.
+
+There's no request for this message, packets are unsolicited.
+
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |0| 0x002|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   len  |              len = network packet length in bytes
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |     |0|   0    |
+      |     | |        |
+      +-----+-+--------+   0x10
+      |                |
+      |     RSVD       |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+      |    |   |   |   |
+      | B3 | B2| B1| B0|              Bn: nth byte of data packet
+      |    |   |   |   |              M5 : MSB of mac
+      +----+---+---+---+   0x24
+      |        |   |   |
+      |  ..... | B5| B4|
+      |        |   |   |
+      +--------+---+---+   0x28
+      |                |              n = len / 32 + (len % 32 ? 1 : 0)
+      |                |              32 bytes data sub frames, with padding
+      |    [PADDING]   |              if needed (i.e. if packet length is not
+      |                |              an integer multiple of 32)
+      |                |
+      +----------------+   (0x20 + 0x20 * n) - 1
+
+### START/STOP: start/stop interface
+
+Both requests and replies have no data.
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0003 |R|  CMD |              CMD = 3 -> start
+      |       | |      |              CMD = 4 -> stop
+      +-------+-+------+   0x08       R = 1 for request, 0 for reply
+      |       |        |
+      |TRANS# |    0   |
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |     |L| ERROR  |              ERROR = error status (replies only)
+      |     | |        |	      L = Last reply in transaction
+      +-----+-+--------+   0x10	      Should be 1 on first reply
+      |                |
+      |      RSVD      |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+
+## Wifi management.
+
+### SCAN_NETWORK: scan for available networks
+
+Request:
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0002 |1| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |    0   |              len = network packet length in bytes
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |     |0|    0   |
+      |     | |        |
+      +-----+-+--------+   0x10
+      |                |
+      |     RSVD       |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+
+Reply[ies]: one for each found network:
+
+        3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0002 |0| 0x001|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   42   |
+      |       |        |
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |RSVD |L| ERROR  |              ERROR = error status
+      |     | |        |	          L = last reply bit (1 on last reply)
+      +-----+-+--------+   0x10
+      |                |
+      |     RSVD       |              RSVD: reserved
+      |                |
+      +----+---+---+---+   0x20
+      |                |
+      |      SSID      |
+      | [ + padding ]  |              0x0 padding needed only if SSID
+      +----+---+---+---+   0x40       shorter than 32
+      |    |   |   |   |
+      |rssi|sec|ch |ssl|              ssl  -> ssid length in bytes
+      |    |   |   |   |              ch   -> channel #
+      +----+---+---+---+   0x44       sec  -> security
+      |    |   |   |   |              rssi -> signal strength
+      | B3 |B2 |B1 |B0 |
+      |    |   |   |   |              B0 ... B5 -> BSSID
+      +----+---+---+---+   0x48       RSVD: reserved
+      |		   |   |   |
+	  | RSVD   |B5 |B4 |
+	  |        |   |   |
+      +--------+---+---+   0x4c
+	  |                |
+	  |                |
+	  |      RSVD      |              RSVD: reserved
+	  |                |
+	  |                |
+	  +----------------+  0x5f
+
+Security (`sec`) field encoding:
+
+
+      +-----+--------------+
+	  |  0  | OPEN         |
+	  +-----+--------------+
+	  |  1  | WEP          |
+	  +-----+--------------+
+	  |  2  | WPA_PSK      |
+	  +-----+--------------+
+	  |  3  | WPA2_PSK     |
+	  +-----+--------------+
+	  |  4  | WPA_WPA2_PSK | 
+      +-----+--------------+
+
+### CONNECT: connect to network
+
+Request:
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0002 |1| 0x002|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   len  |              data length: 64 is psk no longer than 32
+      |       |        |                           bytes, 96 otherwise.
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |RSVD |0|   0    |
+      |     | |        |
+      +---+-+-+---+----+   0x10
+      |   |   |   |    |             ssl -> ssid length in bytes
+      |psl|sec|ch |ssl |             ch  -> channel #
+      |   |   |   |    |             sec -> security (see previous paragraph for details on encoding).
+      +---+---+---+----+   0x14      psl -> password length (8 to 64)
+      |   |   |   |    |
+      |B3 |B2 |B1 |B0  |
+      |   |   |   |    |             B0 ... B5 -> BSSID (don't care if all 0xff)
+      +---+---+---+----+   0x18
+	  |       |   |    |
+	  | RSVD  |B5 |B4  |             RSVD: reserved
+	  |       |   |    |
+	  +---+---+---+----+   0x20
+	  |                |
+	  |                |
+	  |      SSID      |
+	  | [ + padding ]  |
+	  |                |
+	  +----------------+   0x40
+	  |                |
+      |                |
+	  |      PSK       |
+	  |                |
+	  | [ + padding ]  |
+	  +----------------+   0x60/0x80
+
+Reply:
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0002 |0| 0x002|
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   0    |              data length: 64 is psk no longer than 32
+      |       |        |                           bytes, 96 otherwise.
+      +-----+-+--------+   0x0c       TRANS# = transaction number
+      |     | |        |
+      |RSVD |1| ERROR  |              ERROR: error status (0 -> no error)
+      |     | |        |
+      +---+-+-+---+----+   0x10
+	  |                |
+	  |      RSVD      |
+	  |                |
+	  +----------------+   0x1f
+
+### DISCONNECT: disconnect from currently connected network
+
+Request/reply:
+
+         3   2   1   0
+      +----+---+---+---+   0x00
+      |                |
+      |   0xdeadbeef   |
+      |                |
+      +-------+-+------+   0x04
+      |       | |      |
+      |0x0002 |R| 0x003|              R: q for request, 0 for reply
+      |       | |      |
+      +-------+-+------+   0x08
+      |       |        |
+      |TRANS# |   0    |              TRANS# = transaction number
+      |       |        |
+      +-----+-+--------+   0x0c
+      |     | |        |
+      |RSVD |L| ERROR  |              L: last reply bit (0 for request, 1 for
+      |     | |        |              reply)
+      +---+-+-+---+----+   0x10       ERROR: error statis (0 for request)
+	  |                |
+	  |                |
+	  |     RSVD       |
+	  |                |
+	  |                |
+	  +----------------+   0x1f
 
 # Zephyr side implementation
 
@@ -352,197 +737,3 @@ a node for each virtual device. For instance:
 	                };
 			};		
     };
-
-
-# Existing SPI protocols
-
-## spi-ipc management
-
-The following frames are defined at the moment:
-
-### ALIVE : send an alive notification to the other end
-
-This frame must be sent both by the master and by the slave every configurable
-period of time.
-
-         3   2   1   0
-      +----+---+---+---+   0x00
-      |                |
-      |   0xdeadbeef   |
-      |                |
-      +-------+-+------+   0x04
-      |       | |      |
-      |0x0001 |0| 0x001|
-      |       | |      |
-      +-------+-+------+   0x08
-      |       |        |
-      |TRANS# |    0   |
-      |       |        |
-      +-------+--------+   0x0c       TRANS# = transaction number
-      |                |
-      |       0        |
-      |                |
-      +----------------+   0x10
-      |                |
-      |     VERSION    |              Version of spi-ipc-protocol
-      |                |
-      +----------------+   0x14
-	  |                |
-	  |     FLAGS      |              Implementation flags (1 -> support
-	  |                |               split transactions, so TRANS# is	  
-	  +----------------+   0x18        valid
-	  |                |
-	  |     RSVD       |
-	  |                |
-	  +----------------+   0x1f
-
-## Network interface (ethernet)
-
-The following frames are defined at the moment:
-
-### MAC_ADDR : read interface mac address.
-
-Request message contains no data. Reply contains MAC address, which is 6
-bytes long. Request:
-
-
-        3   2   1   0
-      +----+---+---+---+   0x00
-      |                |
-      |   0xdeadbeef   |
-      |                |
-      +-------+-+------+   0x04
-      |       | |      |
-      |0x0003 |1| 0x001|
-      |       | |      |
-      +-------+-+------+   0x08
-      |       |        |
-      |TRANS# |    0   |
-      |       |        |
-      +-------+--------+   0x0c       TRANS# = transaction number
-      |                |
-      |       0        |
-      |                |
-      +----------------+   0x10
-      |                |
-      |  PROTO RSVD    |              PROTO RSVD: reserved for specific
-      |                |              protocols
-      +----+---+---+---+   0x20
-
-
-Reply:
-
-        3   2   1   0
-      +----+---+---+---+   0x00
-      |                |
-      |   0xdeadbeef   |
-      |                |
-      +-------+-+------+   0x04
-      |       | |      |
-      |0x0003 |0| 0x001|
-      |       | |      |
-      +-------+-+------+   0x08
-      |       |        |
-      |TRANS# |    6   |
-      |       |        |
-      +-------+--------+   0x0c       TRANS# = transaction number
-      |                |
-      |     ERROR      |              ERROR = error status 
-      |                |
-      +----------------+   0x10
-      |                |
-      |      RSVD      |              RSVD: reserved
-      |                |
-      +----+---+---+---+   0x20
-      |    |   |   |   |
-      | M3 |M2 | M1| M0|              M0 : lsb of mac
-      |    |   |   |   |              M5 : MSB of mac
-      +----+---+---+---+   0x24
-      |        |   |   |
-      |  RSVD  | M5| M4|
-      |        |   |   |
-      +--------+---+---+   0x28
-      |                |
-      |                |
-      |     RSVD       |
-      |                |
-      |                |
-      +----------------+   0x3f
-
-
-### NET_PACKET: transport an ethernet network packet.
-
-There's no request for this message, packets are unsolicited.
-
-
-             3   2   1   0
-      +----+---+---+---+   0x00
-      |                |
-      |   0xdeadbeef   |
-      |                |
-      +-------+-+------+   0x04
-      |       | |      |
-      |0x0003 |0| 0x002|
-      |       | |      |
-      +-------+-+------+   0x08
-      |       |        |
-      |TRANS# |   len  |              len = network packet length in bytes
-      |       |        |
-      +-------+--------+   0x0c       TRANS# = transaction number
-      |                |
-      |       0        |
-      |                |
-      +----------------+   0x10
-      |                |
-      |     RSVD       |              RSVD: reserved
-      |                |
-      +----+---+---+---+   0x20
-      |    |   |   |   |
-      | B3 | B2| B1| B0|              Bn: nth byte of data packet
-      |    |   |   |   |              M5 : MSB of mac
-      +----+---+---+---+   0x24
-      |        |   |   |
-      |  ..... | B5| B4|
-      |        |   |   |
-      +--------+---+---+   0x28
-      |                |              n = len / 32 + (len % 32 ? 1 : 0)
-      |                |              32 bytes data sub frames, with padding
-      |    [PADDING]   |              if needed (i.e. if packet length is not
-      |                |              an integer multiple of 32)
-      |                |
-      +----------------+   (0x20 + 0x20 * n) - 1
-
-### START/STOP: start/stop interface
-
-Both requests and replies have no data.
-
-        3   2   1   0
-      +----+---+---+---+   0x00
-      |                |
-      |   0xdeadbeef   |
-      |                |
-      +-------+-+------+   0x04
-      |       | |      |
-      |0x0003 |R|  CMD |              CMD = 3 -> start
-      |       | |      |              CMD = 4 -> stop
-      +-------+-+------+   0x08       R = 1 for request, 0 for reply
-      |       |        |
-      |TRANS# |    0   |
-      |       |        |
-      +-------+--------+   0x0c       TRANS# = transaction number
-      |                |
-      |      ERROR     |              ERROR = error status (replies only)
-      |                |
-      +----------------+   0x10
-      |                |
-      |      RSVD      |              RSVD: reserved
-      |                |
-      +----+---+---+---+   0x20
-
-## Wifi management.
-
-### SCAN_NETWORK: scan for available networks
-
-TO BE CONTINUED
-
-
